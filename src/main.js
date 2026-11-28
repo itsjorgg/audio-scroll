@@ -3,11 +3,10 @@
 // Render web
 // Jorge Albarrán
 
-
-
+import * as THREE from 'three';
 import './style.css';
 
-// Variables 
+// Variables
 let audioCtx, source, analyser;
 let currentBuffer = null;
 let isSourceActive = false;
@@ -27,7 +26,7 @@ const defaultParams = {
 
 let params = { ...defaultParams };
 
-// ELEMENTOS 
+// Elementos
 const playPauseBtn = document.getElementById('playPauseBtn');
 const restartBtn = document.getElementById('restartBtn');
 const resetBtn = document.getElementById('resetBtn');
@@ -36,21 +35,197 @@ const panels = document.querySelectorAll('.panel');
 const statusText = document.getElementById('statusText');
 const valueText = document.getElementById('valueText');
 const canvas = document.getElementById('oscilloscope');
-const canvasCtx = canvas.getContext('2d');
 
-// CONFIGURACIÓN DE FLUIDOS 
-const blobs = [
-    { color: [255, 42, 133], radius: 0.34, speedX: 0.0007, speedY: 0.0005, phase: 0.0 },   // Magenta ácido
-    { color: [0, 229, 255],  radius: 0.38, speedX: -0.0005, speedY: 0.0008, phase: 1.4 },  // Cian eléctrico
-    { color: [255, 158, 0],  radius: 0.30, speedX: 0.0006, speedY: -0.0006, phase: 2.8 },  // Ámbar cálido
-    { color: [138, 43, 226], radius: 0.42, speedX: -0.0004, speedY: -0.0005, phase: 4.1 }, // Violeta profundo
-    { color: [255, 0, 110],  radius: 0.28, speedX: 0.0009, speedY: 0.0004, phase: 5.2 },   // Carmesí neón
-    { color: [0, 245, 212],  radius: 0.32, speedX: -0.0008, speedY: 0.0003, phase: 3.5 }   // Turquesa
-];
+// 1-  Configuración de las escena 
 
-let fluidTime = 0;
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
+camera.position.set(0, 0, 5);
+camera.lookAt(0, 0, 0);
 
-// 1. Incializar audio
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+
+// Shaders Liquid Light
+const shaderUniforms = {
+    uTime: { value: 0 },
+    uBass: { value: 0.1 },
+    uMid: { value: 0.1 },
+    uPan: { value: 0.0 },
+    uEcho: { value: 0.0 },
+    uReverb: { value: 0.0 },
+    uWah: { value: 0.0 },
+    uTremolo: { value: 0.0 },
+    uResolution: { value: new THREE.Vector2(window.innerWidth, window.innerHeight) }
+};
+
+// Plano de fondo con Shader GLSL de pigmentos líquidos
+const bgGeometry = new THREE.PlaneGeometry(1, 1);
+const bgMaterial = new THREE.ShaderMaterial({
+    uniforms: shaderUniforms,
+    depthWrite: false,
+    vertexShader: `
+        varying vec2 vUv;
+        void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+    `,
+    fragmentShader: `
+        uniform float uTime;
+        uniform float uBass;
+        uniform float uMid;
+        uniform float uPan;
+        uniform float uEcho;
+        uniform float uReverb;
+        uniform float uWah;
+        uniform float uTremolo;
+        uniform vec2 uResolution;
+        varying vec2 vUv;
+
+        void main() {
+            vec2 uv = vUv * 2.0 - 1.0;
+            uv.x *= uResolution.x / uResolution.y;
+            uv.x -= uPan * 0.45;
+
+            vec2 p = uv * (1.55 - uReverb * 0.35);
+            float t = uTime * 0.35;
+
+            for (int i = 1; i < 5; i++) {
+                float fi = float(i);
+                p.x += (0.35 / fi) * sin(fi * 2.4 * p.y + t + uEcho * 2.2) + cos(t * 0.4 + fi);
+                p.y += (0.35 / fi) * cos(fi * 2.2 * p.x + t * 0.9) + sin(t * 0.3 + fi);
+            }
+
+            float wave1 = sin(p.x * 2.5 + p.y * 1.8 + t + uWah * 3.14159);
+            float wave2 = cos(p.y * 2.8 - p.x * 2.1 - t * 0.8 + uBass * 2.2);
+            float pattern = smoothstep(-0.8, 0.9, wave1 * wave2 + uBass * 0.45);
+
+            vec3 deepBg  = vec3(0.024, 0.016, 0.039);
+            vec3 magenta = vec3(1.0, 0.165, 0.522);
+            vec3 cyan    = vec3(0.0, 0.898, 1.0);
+            vec3 amber   = vec3(1.0, 0.620, 0.0);
+
+            vec3 col = mix(deepBg, magenta, smoothstep(0.15, 0.75, wave1 * 0.5 + 0.5));
+            col = mix(col, cyan, smoothstep(0.25, 0.85, wave2 * 0.5 + 0.5) * (0.65 + uMid * 0.5));
+            col = mix(col, amber, pow(max(0.0, pattern), 2.2) * (0.55 + uBass * 0.65));
+
+            float dist = length(vUv - 0.5);
+            col *= smoothstep(0.98, 0.18, dist);
+            col *= (0.78 + uBass * 0.35 - uTremolo * 0.18);
+
+            gl_FragColor = vec4(col, 1.0);
+        }
+    `
+});
+
+const bgMesh = new THREE.Mesh(bgGeometry, bgMaterial);
+bgMesh.position.z = -4;
+scene.add(bgMesh);
+
+// Membrana al centro
+const membraneGroup = new THREE.Group();
+membraneGroup.position.set(0, 0, 0);
+scene.add(membraneGroup);
+
+// Núcleo translúcido 
+const coreGeometry = new THREE.CircleGeometry(1, 128);
+const coreMaterial = new THREE.ShaderMaterial({
+    uniforms: {
+        uTime: shaderUniforms.uTime,
+        uBass: shaderUniforms.uBass,
+        uMid: shaderUniforms.uMid
+    },
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    vertexShader: `
+        varying vec2 vUv;
+        void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+    `,
+    fragmentShader: `
+        uniform float uTime;
+        uniform float uBass;
+        uniform float uMid;
+        varying vec2 vUv;
+
+        void main() {
+            vec2 centered = (vUv - 0.5) * 2.0;
+            float r = length(centered);
+            float angle = atan(centered.y, centered.x);
+
+            float ripple = sin(angle * 6.0 + uTime * 2.0) * 0.04 * (0.4 + uMid * 2.0);
+            float rim = smoothstep(0.55, 0.96 + ripple, r) * smoothstep(1.02, 0.92, r);
+            float innerGlow = (1.0 - smoothstep(0.0, 0.95, r)) * (0.06 + uBass * 0.18);
+
+            vec3 tint = mix(vec3(0.0, 0.9, 1.0), vec3(1.0, 0.25, 0.6), sin(angle + uTime * 0.8) * 0.5 + 0.5);
+            float alpha = rim * (0.38 + uMid * 0.45) + innerGlow;
+
+            gl_FragColor = vec4(tint, alpha);
+        }
+    `
+});
+
+const membraneCore = new THREE.Mesh(coreGeometry, coreMaterial);
+membraneGroup.add(membraneCore);
+
+// Contorno exterior de onda 
+const ringSegments = 256;
+const outerRingGeometry = new THREE.BufferGeometry();
+const outerPositions = new Float32Array(ringSegments * 3);
+outerRingGeometry.setAttribute('position', new THREE.BufferAttribute(outerPositions, 3));
+
+const outerRingMaterial = new THREE.LineBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.48
+});
+
+const outerMembraneRing = new THREE.LineLoop(outerRingGeometry, outerRingMaterial);
+membraneGroup.add(outerMembraneRing);
+
+// Contorno interior 
+const innerRingGeometry = new THREE.BufferGeometry();
+const innerPositions = new Float32Array(ringSegments * 3);
+innerRingGeometry.setAttribute('position', new THREE.BufferAttribute(innerPositions, 3));
+
+const innerRingMaterial = new THREE.LineBasicMaterial({
+    color: 0x00e5ff,
+    transparent: true,
+    opacity: 0.32
+});
+
+const innerMembraneRing = new THREE.LineLoop(innerRingGeometry, innerRingMaterial);
+membraneGroup.add(innerMembraneRing);
+
+// Ajustar escala 
+function resizeScene() {
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+
+    renderer.setSize(width, height);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    shaderUniforms.uResolution.value.set(width, height);
+
+    const distance = camera.position.z - bgMesh.position.z;
+    const vFov = THREE.MathUtils.degToRad(camera.fov);
+    const planeHeight = 2 * Math.tan(vFov / 2) * distance;
+    const planeWidth = planeHeight * camera.aspect;
+    bgMesh.scale.set(planeWidth, planeHeight, 1);
+}
+
+window.addEventListener('resize', resizeScene);
+resizeScene();
+
+// 2- Iniciar Audio
+
 function initAudio() {
     if (audioCtx) return;
     audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -60,14 +235,12 @@ function initAudio() {
     analyser.smoothingTimeConstant = 0.85;
     gainNode = audioCtx.createGain();
 
-    // 1. Wah-Wah 
     wahFilter = audioCtx.createBiquadFilter();
     wahFilter.type = 'peaking';
     wahFilter.frequency.value = params.wah;
     wahFilter.Q.value = 1.4;
     wahFilter.gain.value = params.wahGain;
 
-    // 2. Tremolo 
     tremoloGain = audioCtx.createGain();
     tremoloGain.gain.value = 1;
     tremoloOsc = audioCtx.createOscillator();
@@ -79,11 +252,9 @@ function initAudio() {
     tremoloDepth.connect(tremoloGain.gain);
     tremoloOsc.start();
 
-    // 3. Paneo 3D
     pannerNode = audioCtx.createStereoPanner();
     pannerNode.pan.value = params.pan;
 
-    // 4. Eco
     echoDelay = audioCtx.createDelay(5.0);
     echoDelay.delayTime.value = 0.38;
     echoFeedback = audioCtx.createGain();
@@ -91,20 +262,17 @@ function initAudio() {
     echoWet = audioCtx.createGain();
     echoWet.gain.value = params.echo;
 
-    // 5. Reverb
     reverbNode = audioCtx.createConvolver();
     reverbNode.buffer = createReverbBuffer(audioCtx);
     reverbWet = audioCtx.createGain();
     reverbWet.gain.value = params.reverb;
 
-    // Ruteo principal
     wahFilter.connect(tremoloGain);
     tremoloGain.connect(pannerNode);
     pannerNode.connect(gainNode);
     gainNode.connect(analyser);
     analyser.connect(audioCtx.destination);
 
-    // Envíos paralelos
     tremoloGain.connect(echoDelay);
     echoDelay.connect(echoFeedback);
     echoFeedback.connect(echoDelay);
@@ -128,7 +296,7 @@ function createReverbBuffer(ctx) {
     return impulse;
 }
 
-// 2. PLAY / PAUSA 
+// 3- PLAY / PAUSA 
 playPauseBtn.addEventListener('click', async () => {
     if (!audioCtx) initAudio();
 
@@ -164,7 +332,8 @@ playPauseBtn.addEventListener('click', async () => {
     }
 });
 
-// 3. Reiniciar pista desde cero
+// 4- Reiniciar pista o generador
+
 restartBtn.addEventListener('click', async () => {
     if (!isSourceActive) return;
 
@@ -225,7 +394,7 @@ audioUpload.addEventListener('change', (e) => {
     statusText.innerText = `ESTADO // Listo: ${fileName}`;
 });
 
-// 4. Resetear valores a los parámetros originales
+// 5- Restaurar valores originales
 resetBtn.addEventListener('click', () => {
     params = { ...defaultParams };
     activeEffect = null;
@@ -252,7 +421,7 @@ resetBtn.addEventListener('click', () => {
     valueText.innerText = 'PARÁMETRO // --';
 });
 
-// 5. Selección de módulo activo
+// 6- Selección de módulo activo 
 panels.forEach(panel => {
     panel.addEventListener('click', () => {
         panels.forEach(p => p.classList.remove('active'));
@@ -264,7 +433,7 @@ panels.forEach(panel => {
     });
 });
 
-// 6. Control de parámetros con scroll
+// 7- Control de parámetros con scroll del mouse
 window.addEventListener('wheel', (e) => {
     if (!activeEffect || !isSourceActive) return;
 
@@ -343,20 +512,15 @@ function updateValueDisplay() {
     valueText.innerText = `PARÁMETRO // ${valStr}`;
 }
 
-// 7. Renderizado 
-function renderLiquidLight() {
-    requestAnimationFrame(renderLiquidLight);
+// 8- Animación de la escena y visualización de la membrana
+const clock = new THREE.Clock();
 
-    const width = window.innerWidth;
-    const height = window.innerHeight;
-    if (canvas.width !== width || canvas.height !== height) {
-        canvas.width = width;
-        canvas.height = height;
-    }
+function animate() {
+    requestAnimationFrame(animate);
 
-    // Obtener audio en tiempo real
-    let bassEnergy = 0.15;
-    let midEnergy = 0.1;
+    const delta = clock.getDelta();
+    let bassEnergy = 0.08;
+    let midEnergy = 0.08;
     let waveData = null;
 
     if (analyser && isSourceActive && audioCtx && audioCtx.state === 'running') {
@@ -365,99 +529,68 @@ function renderLiquidLight() {
 
         let bassSum = 0;
         for (let i = 0; i < 24; i++) bassSum += freqData[i];
-        bassEnergy = (bassSum / (24 * 255));
+        bassEnergy = bassSum / (24 * 255);
 
         let midSum = 0;
         for (let i = 24; i < 120; i++) midSum += freqData[i];
-        midEnergy = (midSum / (96 * 255));
+        midEnergy = midSum / (96 * 255);
 
         waveData = new Uint8Array(analyser.frequencyBinCount);
         analyser.getByteTimeDomainData(waveData);
     }
 
-    //  Reverb y Eco alargan la persistencia del pigmento
-    const trailAlpha = Math.max(0.05, 0.16 - (params.reverb * 0.06) - (params.echo * 0.04));
-    canvasCtx.globalCompositeOperation = 'source-over';
-    canvasCtx.fillStyle = `rgba(6, 4, 10, ${trailAlpha})`;
-    canvasCtx.fillRect(0, 0, width, height);
+    const flowSpeed = (isSourceActive && audioCtx && audioCtx.state === 'running')
+        ? (0.7 + bassEnergy * 2.4) * params.speed
+        : 0.4;
 
-    // Velocidad del fluido modulada por el audio y el control Speed
-    const speedFactor = isSourceActive && audioCtx.state === 'running'
-        ? (0.6 + bassEnergy * 2.2) * params.speed
-        : 0.35;
-    fluidTime += 16 * speedFactor;
+    shaderUniforms.uTime.value += delta * flowSpeed;
+    shaderUniforms.uBass.value = THREE.MathUtils.lerp(shaderUniforms.uBass.value, bassEnergy, 0.15);
+    shaderUniforms.uMid.value = THREE.MathUtils.lerp(shaderUniforms.uMid.value, midEnergy, 0.15);
+    shaderUniforms.uPan.value = THREE.MathUtils.lerp(shaderUniforms.uPan.value, params.pan, 0.1);
+    shaderUniforms.uEcho.value = THREE.MathUtils.lerp(shaderUniforms.uEcho.value, params.echo, 0.1);
+    shaderUniforms.uReverb.value = THREE.MathUtils.lerp(shaderUniforms.uReverb.value, params.reverb, 0.1);
+    shaderUniforms.uWah.value = params.wahGain === 0 ? 0 : (params.wah / 5000);
+    shaderUniforms.uTremolo.value = params.tremolo;
 
-    // Desplazamiento horizontal según Paneo 3D
-    const panOffsetX = params.pan * (width * 0.25);
+    // Actualizar geometría de la membrana en el centro (0, 0, 0)
+    const outerArr = outerRingGeometry.attributes.position.array;
+    const innerArr = innerRingGeometry.attributes.position.array;
+    const baseRadius = 1.48 + shaderUniforms.uBass.value * 0.62;
 
-    // simular proyección de aceites y tintes
-    canvasCtx.globalCompositeOperation = 'screen';
-    const minDim = Math.min(width, height);
+    membraneCore.scale.set(baseRadius, baseRadius, 1);
 
-    blobs.forEach((blob, idx) => {
-        const t = fluidTime;
-        const orbitX = Math.sin(t * blob.speedX + blob.phase) * (width * 0.28)
-                     + Math.cos(t * blob.speedY * 1.3 + idx) * (width * 0.1);
-        const orbitY = Math.cos(t * blob.speedY + blob.phase) * (height * 0.26)
-                     + Math.sin(t * blob.speedX * 1.2 + idx) * (height * 0.1);
+    for (let i = 0; i < ringSegments; i++) {
+        const angle = (i / ringSegments) * Math.PI * 2;
+        let sample = 0;
 
-        const cx = (width * 0.5) + orbitX + panOffsetX;
-        const cy = (height * 0.5) + orbitY;
-
-        const audioExpand = 1 + (bassEnergy * 0.55) + (params.reverb * 0.25);
-        const r = minDim * blob.radius * audioExpand;
-
-        // Rotación 
-        const hueShift = params.wahGain > 0 ? (params.wah / 5000) * 80 : 0;
-        const [red, green, blue] = shiftColor(blob.color, hueShift);
-
-        const gradient = canvasCtx.createRadialGradient(cx, cy, r * 0.05, cx, cy, r);
-        gradient.addColorStop(0, `rgba(${red}, ${green}, ${blue}, 0.55)`);
-        gradient.addColorStop(0.5, `rgba(${red}, ${green}, ${blue}, 0.22)`);
-        gradient.addColorStop(1, `rgba(${red}, ${green}, ${blue}, 0)`);
-
-        canvasCtx.fillStyle = gradient;
-        canvasCtx.beginPath();
-        canvasCtx.arc(cx, cy, r, 0, Math.PI * 2);
-        canvasCtx.fill();
-    });
-
-    // Membrana 
-    if (waveData) {
-        canvasCtx.beginPath();
-        canvasCtx.strokeStyle = `rgba(255, 255, 255, ${0.14 + midEnergy * 0.35})`;
-        canvasCtx.lineWidth = 1.5;
-
-        const baseRadius = minDim * (0.18 + bassEnergy * 0.12);
-        const slice = (Math.PI * 2) / waveData.length;
-
-        for (let i = 0; i < waveData.length; i += 2) {
-            const v = (waveData[i] - 128) / 128.0;
-            const angle = i * slice + (fluidTime * 0.0002);
-            const rad = baseRadius + v * (minDim * 0.12);
-            const x = (width * 0.5) + panOffsetX + Math.cos(angle) * rad;
-            const y = (height * 0.5) + Math.sin(angle) * rad;
-
-            if (i === 0) canvasCtx.moveTo(x, y);
-            else canvasCtx.lineTo(x, y);
+        if (waveData) {
+            const idx = Math.floor((i / ringSegments) * waveData.length);
+            sample = ((waveData[idx] - 128) / 128.0) * 0.65;
+        } else {
+            sample = Math.sin(angle * 5 + shaderUniforms.uTime.value * 1.4) * 0.045;
         }
 
-        canvasCtx.closePath();
-        canvasCtx.stroke();
+        const rOuter = baseRadius + sample;
+        outerArr[i * 3] = Math.cos(angle) * rOuter;
+        outerArr[i * 3 + 1] = Math.sin(angle) * rOuter;
+        outerArr[i * 3 + 2] = Math.sin(angle * 3 + shaderUniforms.uTime.value) * 0.18;
+
+        const rInner = (baseRadius * 0.72) - sample * 0.55;
+        innerArr[i * 3] = Math.cos(angle) * rInner;
+        innerArr[i * 3 + 1] = Math.sin(angle) * rInner;
+        innerArr[i * 3 + 2] = Math.cos(angle * 4 - shaderUniforms.uTime.value) * 0.15;
     }
+
+    outerRingGeometry.attributes.position.needsUpdate = true;
+    innerRingGeometry.attributes.position.needsUpdate = true;
+
+    membraneGroup.position.set(0, 0, 0);
+    membraneGroup.rotation.z += delta * 0.14 * params.speed;
+    outerRingMaterial.opacity = 0.28 + shaderUniforms.uMid.value * 0.55;
+    innerRingMaterial.opacity = 0.20 + shaderUniforms.uBass.value * 0.45;
+
+    renderer.render(scene, camera);
 }
 
-function shiftColor([r, g, b], deg) {
-    if (!deg) return [r, g, b];
-    const rad = (deg * Math.PI) / 180;
-    const cos = Math.cos(rad);
-    const sin = Math.sin(rad);
-    return [
-        Math.min(255, Math.max(0, Math.round(r * cos + g * sin))),
-        Math.min(255, Math.max(0, Math.round(g * cos + b * sin * 0.6))),
-        Math.min(255, Math.max(0, Math.round(b * cos + r * sin * 0.6)))
-    ];
-}
-
-// 8. Iniciar renderizado
-renderLiquidLight();
+// 9- Iniciar animación
+animate();
