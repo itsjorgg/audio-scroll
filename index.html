@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Audio Scroll Modulator</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,600;1,400&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <!-- Lienzo fluido a pantalla completa -->
+    <canvas id="oscilloscope"></canvas>
+    <div class="grain-overlay"></div>
+
+    <main class="container">
+        <header class="glass-card header-card">
+            <div class="title-row">
+                <h1>Audio Scroll <em>Modulator ✷ </em></h1>
+                <span class="badge">JUEGA CON EL AUDIO :)</span>
+            </div>
+            <p class="subtitle">Carga una pista de audio o prueba con el audio predeterminado.</p>
+            
+            <div class="controls-top">
+                <label class="file-btn">
+                    <input type="file" id="audioUpload" accept="audio/*">
+                    <span>+ Cargar Audio</span>
+                </label>
+                <button id="playPauseBtn" class="primary-btn">Iniciar</button>
+                <button id="restartBtn">Reiniciar Pista</button>
+                <button id="resetBtn">Resetear Valores</button>
+            </div>
+            
+            <div class="instruction-box">
+                <p>Selecciona un módulo inferior y desliza la <strong>rueda del mouse (scroll)</strong> para jugar con tu pista de audio</p>
+            </div>
+        </header>
+
+        <section class="grid" id="effectGrid">
+            <div class="panel" data-effect="speed" style="--level: 0%;">
+                <span class="panel-index">01</span>
+                <span class="panel-title">Velocidad</span>
+            </div>
+            <div class="panel" data-effect="pan" style="--level: 0%;">
+                <span class="panel-index">02</span>
+                <span class="panel-title">Paneo 3D</span>
+            </div>
+            <div class="panel" data-effect="echo" style="--level: 0%;">
+                <span class="panel-index">03</span>
+                <span class="panel-title">Eco</span>
+            </div>
+            <div class="panel" data-effect="reverb" style="--level: 0%;">
+                <span class="panel-index">04</span>
+                <span class="panel-title">Reverb</span>
+            </div>
+            <div class="panel" data-effect="wah" style="--level: 0%;">
+                <span class="panel-index">05</span>
+                <span class="panel-title">Wah-Wah</span>
+            </div>
+            <div class="panel" data-effect="tremolo" style="--level: 0%;">
+                <span class="panel-index">06</span>
+                <span class="panel-title">Tremolo</span>
+            </div>
+        </section>
+
+        <footer class="glass-card info-display">
+            <p id="statusText">ESTADO // Esperando selección de módulo</p>
+            <p id="valueText">PARÁMETRO // --</p>
+        </footer>
+    </main>
+
+    <script type="module" src= src/main.js></script>
+</body>
+</html>
